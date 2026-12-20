@@ -11,6 +11,12 @@ detects which registered agents are launchable on this machine (binary on
 5 minutes it pulls each agent's session history into a local SQLite + FTS5
 database. MCP tools query that index.
 
+Platform-specific binary distributions from the ACP registry are also
+supported. The server selects the entry matching the current operating
+system and architecture, then looks for the executable on `PATH`.
+Existing distribution strategies retain their priority. Registry archives
+are not downloaded or installed by the server.
+
 Two backends ship today:
 
 - **Filesystem (default wherever a parser exists).** Reads the agent's on-disk
@@ -67,6 +73,32 @@ subprocess launch required. ACP-only agents may also show `unsupported` if
 their adapter lacks `loadSession`, or `needs_auth` if `session/list` returns
 401. For `needs_auth`, run that agent's normal login flow (e.g. `claude login`)
 and call the `refresh` MCP tool or wait for the next poll.
+
+## Mistral Vibe
+
+Mistral Vibe is supported through the ACP backend. If `vibe-acp` is
+installed and available on `PATH`, the server can discover it automatically
+through the ACP registry.
+
+```bash
+command -v vibe-acp
+acp-memory doctor
+```
+
+Vibe filters session listings by working directory. Configure the project
+directories you want indexed in `config.toml`:
+
+```toml
+[agents.mistral-vibe]
+backend = "acp"
+cwds = ["/Users/me/code/foo", "/Users/me/code/bar"]
+```
+
+Authenticate with Vibe before starting the server if required.
+
+The integration uses `session/list` and `session/load` without reading
+Vibe's internal session files directly. Indexed coverage depends on the
+sessions and transcript data exposed through ACP.
 
 ## Wire into Claude Code
 
@@ -164,6 +196,14 @@ debug or run ad-hoc queries.
 - The poller is headless: it cannot drive interactive auth flows. Agents that
   require `claude login` / equivalent must be authenticated manually first.
 
+- Platform-specific binary discovery requires an executable already
+  available on `PATH`. Archive installation and version matching are
+  not handled by the server. Unsupported platforms and archive paths
+  containing directory components are skipped.
+- Mistral Vibe requires explicit `cwds` for indexing sessions across
+  multiple project directories. Automatic Vibe project discovery is
+  not implemented.
+
 ## Recursion guard
 
 When the server spawns an agent, it sets `ACP_MEMORY_DISABLE_RECURSION=1` in
@@ -171,3 +211,16 @@ the agent's environment. If that variable is set when the server itself
 starts, the server runs in a degraded "no-poll" mode (still serves search
 queries from the existing index) so a chain of nested ACP launches never
 fans out.
+
+## Tests
+
+From the `acp_memory_server` directory, after installing the package:
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+The detection tests cover existing distribution strategies,
+platform-specific binary distributions, agent overrides, and
+automatic discovery. They use mocks and do not launch agents,
+access local session histories, or require network access.

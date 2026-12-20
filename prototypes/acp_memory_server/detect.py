@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import platform
 import shutil
 from typing import Any
 
@@ -8,6 +9,48 @@ from acp_memory_server.config import AgentOverride, Config
 from acp_memory_server.models import AgentSpec
 
 log = logging.getLogger(__name__)
+
+
+def _flatten_platform_binary(dist: dict[str, Any]) -> dict[str, Any] | None:
+    """Resolve a platform-specific binary to a locally installed command."""
+    binary = dist.get("binary")
+    if not isinstance(binary, dict):
+        return None
+
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+
+    architecture = {
+        "arm64": "aarch64",
+        "aarch64": "aarch64",
+        "amd64": "x86_64",
+        "x86_64": "x86_64",
+    }.get(machine)
+
+    if architecture is None:
+        return None
+
+    entry = binary.get(f"{system}-{architecture}")
+    if not isinstance(entry, dict):
+        return None
+
+    cmd = entry.get("cmd")
+    if not isinstance(cmd, str) or not cmd:
+        return None
+
+    # Archive-relative executable names are resolved through the local PATH.
+    cmd = cmd.removeprefix("./")
+
+    # Do not resolve arbitrary archive paths against the working directory.
+    if not cmd or cmd in (".", "..") or any(c in cmd for c in "/\\:"):
+        return None
+
+    return {
+        "strategy": "binary",
+        "cmd": cmd,
+        "args": list(entry.get("args") or []),
+        "env": dict(entry.get("env") or {}),
+    }
 
 
 def _flatten_distribution(dist: Any) -> dict[str, Any] | None:
@@ -43,7 +86,7 @@ def _flatten_distribution(dist: Any) -> dict[str, Any] | None:
                 "env": dict(sub.get("env") or {}),
             }
 
-    return None
+    return _flatten_platform_binary(dist)
 
 
 def _is_locally_runnable(strategy: str, cmd: str) -> bool:
